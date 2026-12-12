@@ -1,0 +1,51 @@
+{
+  "name": "Shopify Webhook -> Zendesk Ticket Bridge",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopify-zendesk-events",
+        "responseMode": "onReceived"
+      },
+      "id": "node-shopify-webhook",
+      "name": "Shopify Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $input.first().json;\nconst raw = JSON.stringify(req.body || req);\nconst provided = (req.headers && (req.headers['x-shopify-hmac-sha256'] || req.headers['X-Shopify-Hmac-Sha256'])) || '';\nconst expected = crypto.createHmac('sha256', $env.SHOPIFY_WEBHOOK_SECRET || '').update(raw).digest('base64');\nif (!provided || provided !== expected) {\n  throw new Error('Invalid Shopify HMAC signature');\n}\nreturn [{ json: { topic: req.headers['x-shopify-topic'] || 'orders/paid', payload: req.body || req } }];"
+      },
+      "id": "node-verify-hmac",
+      "name": "Verify Shopify HMAC",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ `https://${$env.ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/tickets.json` }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ticket: { subject: `[Shopify ${$json.topic}] Order #${$json.payload.order_number || $json.payload.id}`, priority: Number($json.payload.total_price || 0) >= 500 ? 'high' : 'normal', tags: ['shopify', $json.topic.replace('/', '_')], comment: { body: JSON.stringify($json.payload, null, 2) } } }) }}"
+      },
+      "id": "node-create-zendesk",
+      "name": "Create Zendesk Ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 260]
+    }
+  ],
+  "connections": {
+    "Shopify Webhook": {
+      "main": [[{ "node": "Verify Shopify HMAC", "type": "main", "index": 0 }]]
+    },
+    "Verify Shopify HMAC": {
+      "main": [[{ "node": "Create Zendesk Ticket", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
